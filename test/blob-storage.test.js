@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'fs-extra';
@@ -10,6 +11,14 @@ import {
 import { startMockWebDav } from './mock-webdav.js';
 
 const credentialField = ['pass', 'word'].join('');
+
+async function listen(server) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return server.address().port;
+}
 
 test('local storage supports put, range reads and delete', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nodeimage-local-'));
@@ -84,6 +93,53 @@ test('webdav probe verifies read/write/delete without exposing credentials', asy
     url: mock.url, rootPath: 'probe', username: 'tester', [credentialField]: 'secret', allowPrivate: true
   });
   assert.deepEqual(await storage.probe(), { ok: true, driver: 'webdav' });
+});
+
+test('webdav follows safe CDN redirects for reads without forwarding credentials', async t => {
+  const redirectRequests = [];
+  const content = Buffer.from('remote-image');
+  const cdn = http.createServer((req, res) => {
+    redirectRequests.push({ method: req.method, url: req.url, headers: req.headers });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+    const body = range ? content.subarray(Number(range[1]), Number(range[2]) + 1) : content;
+    const headers = {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(body.length),
+      'Accept-Ranges': 'bytes'
+    };
+    if (range) headers['Content-Range'] = `bytes ${range[1]}-${range[2]}/${content.length}`;
+    res.writeHead(range ? 206 : 200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+  });
+  const cdnPort = await listen(cdn);
+  const webdav = http.createServer((req, res) => {
+    res.writeHead(302, {
+      Location: `http://127.0.0.1:${cdnPort}/signed/content?token=test`
+    });
+    res.end();
+  });
+  const webdavPort = await listen(webdav);
+  t.after(async () => {
+    await new Promise(resolve => cdn.close(resolve));
+    await new Promise(resolve => webdav.close(resolve));
+  });
+
+  const storage = new WebDavBlobStorage({
+    url: `http://127.0.0.1:${webdavPort}/dav`,
+    username: 'tester',
+    [credentialField]: 'secret',
+    allowPrivate: true
+  });
+  assert.equal((await storage.readAll('images/test.bin')).toString(), 'remote-image');
+  assert.equal((await storage.head('images/test.bin')).status, 200);
+  const range = await storage.get('images/test.bin', { range: 'bytes=1-4' });
+  assert.equal(range.status, 206);
+  const chunks = [];
+  for await (const chunk of range.body) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString(), 'emot');
+  assert.equal(redirectRequests.length, 3);
+  assert.equal(redirectRequests.every(request => request.headers.authorization === undefined), true);
+  assert.equal(redirectRequests.every(request => request.url.startsWith('/signed/content?token=')), true);
 });
 
 test('private webdav hosts are blocked unless explicitly allowed', async t => {
