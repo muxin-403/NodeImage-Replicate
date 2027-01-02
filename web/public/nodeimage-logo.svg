@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Nodeimage logo</title>
+  <desc id="desc">A rounded image frame connected by an upward arrow and storage nodes.</desc>
+  <defs>
+    <linearGradient id="nodeimage-gradient" x1="112" y1="410" x2="402" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="0.52" stop-color="#2589ef"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="nodeimage-node" x1="168" y1="366" x2="352" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+
+  <rect
+    x="74"
+    y="74"
+    width="364"
+    height="364"
+    rx="104"
+    fill="none"
+    stroke="url(#nodeimage-gradient)"
+    stroke-width="30"
+  />
+
+  <path
+    d="M174 336L330 184"
+    fill="none"
+    stroke="url(#nodeimage-gradient)"
+    stroke-width="32"
+    stroke-linecap="round"
+  />
+  <path
+    d="M290 174H362V102"
+    fill="none"
+    stroke="url(#nodeimage-gradient)"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <circle cx="160" cy="350" r="31" fill="url(#nodeimage-node)"/>
+  <circle cx="252" cy="260" r="25" fill="url(#nodeimage-node)"/>
+  <circle cx="160" cy="350" r="9" fill="#ffffff"/>
+  <circle cx="252" cy="260" r="8" fill="#ffffff"/>
+</svg>

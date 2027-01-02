@@ -1,0 +1,14 @@
+node_modules
+uploads
+.env
+.env.*
+!.env.example
+npm-debug.log*
+yarn-error.log
+data/db.json
+.DS_Store
+data/
+.tmp-*
+dist
+*.local
+.vite
