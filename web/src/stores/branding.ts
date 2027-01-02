@@ -5,7 +5,7 @@ import type { Branding } from '@/lib/types'
 
 const defaults: Branding = {
   name: 'Nodeimage',
-  subtitle: 'NodeSeek专用图床·克隆版',
+  subtitle: '轻量、可靠的图片上传与分享',
   icon: '',
   registrationEnabled: false,
   uploadMaxFileBytes: 100 * 1024 * 1024,

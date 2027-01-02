@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CheckCircle2, Database, HardDrive, LoaderCircle, PlugZap, Save, ShieldAlert } from 'lucide-vue-next'
 import { onMounted, reactive, ref } from 'vue'
-import { toast } from 'vue-sonner'
+import { toast } from '@/lib/notify'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'

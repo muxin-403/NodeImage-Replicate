@@ -30,22 +30,47 @@ type RequestOptions = Omit<RequestInit, 'body'> & {
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = response.statusText || '请求失败'
-    try {
-      const data = await response.json() as { message?: string; error?: string }
-      message = data.message || data.error || message
-    } catch {
-      const text = await response.text().catch(() => '')
-      if (text) message = text
+    const text = await response.text().catch(() => '')
+    if (text) {
+      try {
+        const data = JSON.parse(text) as { message?: string; error?: string }
+        message = data.message || data.error || message
+      } catch {
+        message = text.slice(0, 1000)
+      }
     }
-    if (response.status === 401 && !response.url.endsWith('/api/user/status')) {
-      window.dispatchEvent(new CustomEvent('nodeimage:auth-expired'))
-    }
+    authExpired(response.status, response.url)
     throw new ApiError(response.status, message)
   }
   if (response.status === 204) return undefined as T
   const contentType = response.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) return await response.text() as T
   return await response.json() as T
+}
+
+function authExpired(status: number, url: string) {
+  if (status === 401 && !url.endsWith('/api/user/status')) {
+    window.dispatchEvent(new CustomEvent('nodeimage:auth-expired'))
+  }
+}
+
+function parseXhrBody<T>(xhr: XMLHttpRequest): T {
+  const contentType = xhr.getResponseHeader('Content-Type') || ''
+  if (!contentType.includes('application/json')) return xhr.responseText as T
+  return JSON.parse(xhr.responseText) as T
+}
+
+function xhrErrorMessage(xhr: XMLHttpRequest) {
+  let message = xhr.statusText || '请求失败'
+  if (xhr.responseText) {
+    try {
+      const data = JSON.parse(xhr.responseText) as { message?: string; error?: string }
+      message = data.message || data.error || message
+    } catch {
+      message = xhr.responseText.slice(0, 1000)
+    }
+  }
+  return message
 }
 
 export async function request<T>(url: string, options: RequestOptions = {}): Promise<T> {
@@ -64,6 +89,36 @@ export async function request<T>(url: string, options: RequestOptions = {}): Pro
     credentials: 'include',
   })
   return parseResponse<T>(response)
+}
+
+export function uploadImageWithProgress(
+  formData: FormData,
+  onProgress?: (loaded: number, total: number) => void,
+) {
+  return new Promise<UploadResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/upload')
+    xhr.withCredentials = true
+    xhr.timeout = 120_000
+
+    xhr.upload.addEventListener('progress', event => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded, event.total)
+    })
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (xhr.status === 204) return resolve(undefined as unknown as UploadResult)
+        try { resolve(parseXhrBody<UploadResult>(xhr)) }
+        catch { reject(new ApiError(xhr.status, '响应格式无效')) }
+        return
+      }
+      authExpired(xhr.status, '/api/upload')
+      reject(new ApiError(xhr.status, xhrErrorMessage(xhr)))
+    })
+    xhr.addEventListener('error', () => reject(new ApiError(0, '网络错误')))
+    xhr.addEventListener('timeout', () => reject(new ApiError(0, '上传超时')))
+    xhr.addEventListener('abort', () => reject(new ApiError(0, '上传已取消')))
+    xhr.send(formData)
+  })
 }
 
 export const api = {
@@ -104,6 +159,8 @@ export const api = {
 
   uploadImage: (formData: FormData) =>
     request<UploadResult>('/api/upload', { method: 'POST', body: formData }),
+
+  uploadImageWithProgress,
 
   images: (page = 1, limit = 12) =>
     request<ImageListResponse>(`/api/images?page=${page}&limit=${limit}`),

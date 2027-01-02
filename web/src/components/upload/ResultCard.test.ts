@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ResultCard from './ResultCard.vue'
 
-vi.mock('vue-sonner', () => ({
+vi.mock('@/lib/notify', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+  notify: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
 
 describe('ResultCard', () => {

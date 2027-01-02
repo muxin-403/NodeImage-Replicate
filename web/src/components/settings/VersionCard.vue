@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
-import { toast } from 'vue-sonner'
+import { toast } from '@/lib/notify'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'

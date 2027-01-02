@@ -217,6 +217,8 @@ curl -X POST "https://img.example.com/api/upload" \
   -F "image=@/path/to/image.jpg"
 ```
 
+网页端会先在浏览器中把静态图片缩放到最长边 1920 并转换为 WebP，再最多并行上传 2 张。此时会附带内部的 `clientOptimized=true` 字段，让服务端校验后跳过重复转码；直接调用 API 时不需要设置该字段，仍可使用原有的服务端压缩流程。
+
 接口列表：
 
 - `POST /api/upload`

@@ -53,17 +53,23 @@ async function login(baseUrl) {
   return { cookie: sessionCookie(response) };
 }
 
-async function uploadImage(baseUrl, cookie) {
+async function uploadImage(baseUrl, cookie, options = {}) {
   const form = new FormData();
-  form.append('image', new Blob([PNG], { type: 'image/png' }), 'pixel.png');
-  form.append('compressToWebp', 'false');
-  form.append('webpQuality', '90');
-  form.append('autoDelete', 'false');
+  const image = options.image || PNG;
+  form.append('image', new Blob([image], { type: options.type || 'image/png' }), options.filename || 'pixel.png');
+  const fields = {
+    compressToWebp: 'false',
+    webpQuality: '90',
+    autoDelete: 'false',
+    ...options.fields
+  };
+  for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
   const response = await fetch(`${baseUrl}/api/upload`, {
     method: 'POST', headers: { Cookie: cookie }, body: form
   });
   const body = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(body));
+  if (!response.ok) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(response.status, 200, `${JSON.stringify(body)}\n${options.debug?.() || ''}`);
   return body;
 }
 
@@ -123,7 +129,81 @@ test('server serves WEB_DIST fallback and proxies WebDAV uploads without exposin
   const { cookie } = await login(baseUrl);
   const localImage = await uploadImage(baseUrl, cookie);
   const localFetch = await fetch(localImage.url);
-  assert.equal(localFetch.status, 200, `${localImage.url}\n${await localFetch.text()}\n${output.join('')}`);
+  const localBody = Buffer.from(await localFetch.arrayBuffer());
+  assert.equal(localFetch.status, 200, `${localImage.url}\n${output.join('')}`);
+  assert.deepEqual(localBody, PNG);
+
+  const optimizedWebp = await sharp({
+    create: { width: 320, height: 240, channels: 4, background: { r: 220, g: 80, b: 40, alpha: 1 } }
+  }).webp({ quality: 95 }).toBuffer();
+  const optimizedImage = await uploadImage(baseUrl, cookie, {
+    image: optimizedWebp,
+    type: 'image/webp',
+    filename: 'optimized.webp',
+    fields: { clientOptimized: 'true', compressToWebp: 'true' }
+  });
+  assert.equal(optimizedImage.format, 'webp');
+  const optimizedFetch = await fetch(optimizedImage.url);
+  assert.equal(optimizedFetch.status, 200);
+  assert.deepEqual(Buffer.from(await optimizedFetch.arrayBuffer()), optimizedWebp);
+
+  const invalidFastPath = await uploadImage(baseUrl, cookie, {
+    image: PNG,
+    type: 'image/png',
+    filename: 'not-really-optimized.png',
+    fields: { clientOptimized: 'true', compressToWebp: 'false' }
+  });
+  assert.equal(invalidFastPath.format, 'png');
+
+  const watermarked = await uploadImage(baseUrl, cookie, {
+    image: optimizedWebp,
+    type: 'image/webp',
+    filename: 'watermarked.webp',
+    fields: {
+      clientOptimized: 'true',
+      compressToWebp: 'false',
+      autoWatermark: 'true',
+      watermarkContent: 'integration-test'
+    },
+    debug: () => output.join('')
+  });
+  const watermarkedFetch = await fetch(watermarked.url);
+  assert.equal(watermarkedFetch.status, 200);
+  assert.notDeepEqual(Buffer.from(await watermarkedFetch.arrayBuffer()), optimizedWebp);
+
+  const frame = color => sharp({
+    create: { width: 100, height: 80, channels: 3, background: color }
+  }).png().toBuffer();
+  const animatedWebp = await sharp(
+    [await frame('red'), await frame('blue')],
+    { join: { animated: true } }
+  ).webp({ quality: 80 }).toBuffer();
+  const animatedImage = await uploadImage(baseUrl, cookie, {
+    image: animatedWebp,
+    type: 'image/webp',
+    filename: 'animated.webp',
+    fields: { compressToWebp: 'false' }
+  });
+  assert.equal(animatedImage.width, 100);
+  assert.equal(animatedImage.height, 80);
+  const animatedFetch = await fetch(animatedImage.url);
+  assert.deepEqual(Buffer.from(await animatedFetch.arrayBuffer()), animatedWebp);
+
+  const orientedWebp = await sharp({
+    create: { width: 100, height: 50, channels: 3, background: 'red' }
+  }).withMetadata({ orientation: 6 }).webp().toBuffer();
+  const orientedImage = await uploadImage(baseUrl, cookie, {
+    image: orientedWebp,
+    type: 'image/webp',
+    filename: 'oriented.webp',
+    fields: { clientOptimized: 'true', compressToWebp: 'false' }
+  });
+  assert.equal(orientedImage.width, 50);
+  assert.equal(orientedImage.height, 100);
+  const orientedThumb = await fetch(orientedImage.thumbUrl);
+  const orientedThumbMeta = await sharp(Buffer.from(await orientedThumb.arrayBuffer())).metadata();
+  assert.equal(orientedThumbMeta.width, 50);
+  assert.equal(orientedThumbMeta.height, 100);
 
   const storageResponse = await fetch(`${baseUrl}/api/settings/storage`, { headers: { Cookie: cookie } });
   assert.equal(storageResponse.status, 200);

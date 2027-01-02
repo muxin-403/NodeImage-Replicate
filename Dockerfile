@@ -7,6 +7,7 @@ WORKDIR /build/web
 COPY web/package*.json ./
 RUN npm ci
 
+COPY public /build/public
 COPY web/ ./
 RUN npm run build
 

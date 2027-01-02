@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { RotateCcw, SlidersHorizontal } from 'lucide-vue-next'
 import { computed } from 'vue'
-import { toast } from 'vue-sonner'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -12,6 +11,7 @@ import CardTitle from '@/components/ui/CardTitle.vue'
 import Input from '@/components/ui/Input.vue'
 import Label from '@/components/ui/Label.vue'
 import Switch from '@/components/ui/Switch.vue'
+import { toast } from '@/lib/notify'
 import { usePreferencesStore } from '@/stores/preferences'
 
 const preferences = usePreferencesStore()
@@ -35,13 +35,13 @@ function reset() {
         <SlidersHorizontal class="size-5 text-primary" />
         上传偏好
       </CardTitle>
-      <CardDescription>这些选项只保存在当前浏览器，并在上传时发送给服务端。</CardDescription>
+      <CardDescription>这些选项只保存在当前浏览器；图片默认在上传前完成优化。</CardDescription>
     </CardHeader>
     <CardContent class="space-y-6">
       <div class="flex items-center justify-between gap-5 rounded-xl border p-4">
         <div>
           <div class="text-sm font-semibold">压缩并转换为 WebP</div>
-          <div class="mt-1 text-xs text-muted-foreground">在服务端处理图片，移除元数据并减小体积；GIF 保持原格式。</div>
+          <div class="mt-1 text-xs text-muted-foreground">上传前缩放到最长边 1920 并转换为 WebP；GIF、动画和收益不足的图片保持原格式。</div>
         </div>
         <Switch v-model="preferences.compressToWebp" @update:model-value="persist" />
       </div>
@@ -69,7 +69,7 @@ function reset() {
         <div class="flex items-center justify-between gap-5">
           <div>
             <div class="text-sm font-semibold">自动添加文字水印</div>
-            <div class="mt-1 text-xs text-muted-foreground">水印位于图片右下角。</div>
+            <div class="mt-1 text-xs text-muted-foreground">水印位于图片右下角，开启时由服务端完成最终处理。</div>
           </div>
           <Switch v-model="preferences.autoWatermark" @update:model-value="persist" />
         </div>

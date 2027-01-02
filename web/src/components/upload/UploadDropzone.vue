@@ -60,7 +60,7 @@ function onDrop(event: DragEvent) {
         <UploadCloud v-else class="size-10" />
       </button>
       <h2 class="mt-7 text-balance text-2xl font-bold tracking-tight sm:text-3xl">
-        {{ disabled ? '正在上传图片…' : '拖拽图片到这里，立即上传' }}
+        {{ disabled ? '正在处理图片…' : '拖拽图片到这里，立即上传' }}
       </h2>
       <p class="mt-3 max-w-lg text-sm leading-6 text-muted-foreground">
         支持 JPG、PNG、GIF、WebP、AVIF，单文件最大 {{ maxLabel }}。也可以直接按
@@ -80,7 +80,7 @@ function onDrop(event: DragEvent) {
       </button>
       <div class="mt-5 flex items-center gap-2 text-xs text-muted-foreground">
         <ImagePlus class="size-3.5" />
-        多选图片会按顺序上传
+        多选图片会排队，最多并行上传 2 张
       </div>
     </div>
 
@@ -89,7 +89,7 @@ function onDrop(event: DragEvent) {
       class="hidden"
       type="file"
       multiple
-      accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,image/avif"
+      accept="image/png,image/apng,image/jpeg,image/jpg,image/gif,image/webp,image/avif"
       @change="onChange"
     />
   </div>

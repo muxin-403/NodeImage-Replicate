@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { LoaderCircle, Save, Store } from 'lucide-vue-next'
 import { reactive, ref, watch } from 'vue'
-import { toast } from 'vue-sonner'
+import { toast } from '@/lib/notify'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import CardContent from '@/components/ui/CardContent.vue'
@@ -63,7 +63,7 @@ async function save() {
         </div>
         <div class="space-y-2">
           <Label for="brand-subtitle">副标题</Label>
-          <Input id="brand-subtitle" v-model="form.subtitle" placeholder="NodeSeek专用图床" />
+          <Input id="brand-subtitle" v-model="form.subtitle" placeholder="轻量、可靠的图片上传与分享" />
         </div>
       </div>
       <div class="space-y-2">

@@ -53,6 +53,8 @@ const maxFileMiB = Number(process.env.UPLOAD_MAX_FILE_MIB || 100);
 if (!Number.isInteger(maxFileMiB) || maxFileMiB < 1 || maxFileMiB > 100) throw new Error('UPLOAD_MAX_FILE_MIB must be an integer from 1 to 100');
 const MAX_FILE_SIZE = maxFileMiB * 1024 * 1024; // retain the original 100 MiB default
 const DAILY_UPLOAD_LIMIT = 200;
+const CLIENT_OPTIMIZED_MAX_EDGE = 1920;
+const IMAGE_MAX_PIXELS = 40_000_000;
 
 const loginGuard = new LoginGuard();
 const dummyPasswordHash = bcrypt.hashSync(nanoid(32), 10);
@@ -103,11 +105,50 @@ const stagingRoot = path.join(storageRoot, 'data', '.incoming');
 await fs.ensureDir(stagingRoot);
 // Only this process owns this isolated staging directory; stale inputs are never indexed.
 await fs.emptyDir(stagingRoot);
+async function cleanIncomingDirectory(dir) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { await fs.remove(dir); return; }
+    catch (err) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(err.code) || attempt === 3) throw err;
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+const deferredIncomingDirectories = new Set();
+let incomingCleanupTimer;
+function scheduleIncomingCleanup(dir) {
+  deferredIncomingDirectories.add(dir);
+  if (incomingCleanupTimer) return;
+  incomingCleanupTimer = setInterval(async () => {
+    for (const pending of [...deferredIncomingDirectories]) {
+      try {
+        await cleanIncomingDirectory(pending);
+        deferredIncomingDirectories.delete(pending);
+      } catch {}
+    }
+    if (!deferredIncomingDirectories.size) {
+      clearInterval(incomingCleanupTimer);
+      incomingCleanupTimer = null;
+    }
+  }, 30000);
+  incomingCleanupTimer.unref();
+}
+async function cleanIncomingOrDefer(dir) {
+  try { await cleanIncomingDirectory(dir); }
+  catch (err) {
+    console.warn('Temporary upload cleanup scheduled:', err.code || err.message);
+    scheduleIncomingCleanup(dir);
+  }
+}
 function multipart(field, limits, slots) {
   return async (req, res, next) => {
     const release = slots.enter(req.user.id);
     let dir;
-    const disconnected = () => { req.uploadAborted = true; };
+    req.uploadAbortController = new AbortController();
+    const disconnected = () => {
+      req.uploadAborted = true;
+      req.uploadAbortController.abort();
+    };
     const closed = () => { if (!res.writableFinished) disconnected(); };
     req.once('aborted', disconnected);
     res.once('close', closed);
@@ -129,13 +170,15 @@ function multipart(field, limits, slots) {
       if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
       // The downstream async handler owns cleanup and the slot until processing finishes.
       req.releaseInput = async () => {
-        try { await fs.remove(dir); } finally {
+        try { await cleanIncomingOrDefer(dir); }
+        finally {
           req.removeListener('aborted', disconnected); res.removeListener('close', closed); release();
         }
       };
       next();
     } catch (e) {
-      try { if (dir) await fs.remove(dir); } finally {
+      try { if (dir) await cleanIncomingOrDefer(dir); }
+      finally {
         req.removeListener('aborted', disconnected); res.removeListener('close', closed); release();
       }
       throw e;
@@ -207,7 +250,7 @@ route('get', '/uploads/:file', async (req, res, next) => {
 function imageContentType(relative, mime) {
   if (mime && /^image\/[a-z0-9.+-]+$/i.test(mime)) return mime;
   const extension = path.extname(relative).toLowerCase();
-  return ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  return ({ '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.heif': 'image/avif' })[extension];
 }
 
@@ -229,7 +272,7 @@ async function regenerateThumbnail(relative, image) {
     if (!safeRelative(image.filename)) return;
     const source = await storage.readAll(image.filename, { maxBytes: MAX_FILE_SIZE });
     if (!source) return;
-    const thumb = await sharp(source, { limitInputPixels: 40_000_000 })
+    const thumb = await sharp(source, { limitInputPixels: IMAGE_MAX_PIXELS }).rotate()
       .resize({ width: 400, height: 400, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 }).toBuffer();
     try { await storage.put(relative, thumb, { contentType: 'image/webp' }); }
@@ -322,6 +365,7 @@ if (webDistSetting && !await fs.pathExists(path.join(webRoot, 'index.html'))) {
 app.use(express.static(webRoot));
 
 const allowedMime = new Set([
+  'image/apng',
   'image/png',
   'image/jpeg',
   'image/jpg',
@@ -413,7 +457,7 @@ async function ensureDefaultUserSql() {
 async function getBranding() {
   const db = await getSqlite();
   const row = await db.get('SELECT value FROM settings WHERE key = ?', 'branding');
-  return row ? JSON.parse(row.value) : { name: 'Nodeimage', subtitle: 'NodeSeek专用图床·克隆版', icon: '', registrationEnabled: false };
+  return row ? JSON.parse(row.value) : { name: 'Nodeimage', subtitle: '轻量、可靠的图片上传与分享', icon: '', registrationEnabled: false };
 }
 const imageColumns = ['id', 'userId', 'filename', 'thumbName', 'mime', 'size', 'width', 'height', 'createdAt', 'autoDelete', 'deleteAfterDays', 'storage'];
 async function insertImage(db, record) {
@@ -528,7 +572,7 @@ function createWatermarkSvg(text, width = 800, height = 2400) {
 
 async function processImage(buffer, options) {
   const { compressToWebp, webpQuality, watermarkText } = options;
-  const base = sharp(buffer, { animated: true, limitInputPixels: 40_000_000 }).rotate();
+  const base = sharp(buffer, { animated: true, limitInputPixels: IMAGE_MAX_PIXELS }).rotate();
   const meta = await base.metadata();
   const decodedFormat = imageFormat(meta);
 
@@ -547,16 +591,43 @@ async function processImage(buffer, options) {
     ext = 'webp';
   }
 
-  const outputBuffer = await pipeline.toBuffer();
-  const finalMeta = await sharp(outputBuffer).metadata();
+  const { data: outputBuffer, info } = await pipeline.toBuffer({ resolveWithObject: true });
   return {
     buffer: outputBuffer,
     mime: outputMime,
     ext,
-    width: finalMeta.width,
-    height: finalMeta.height,
+    width: info.width,
+    height: info.pageHeight || info.height,
     size: outputBuffer.length
   };
+}
+
+async function prepareImage(filePath, options) {
+  if (options.watermarkText) return processImage(filePath, options);
+  try {
+    const buffer = await fs.readFile(filePath);
+    const meta = await sharp(buffer, { limitInputPixels: IMAGE_MAX_PIXELS }).metadata();
+    const format = imageFormat(meta);
+    const width = meta.autoOrient?.width || meta.width;
+    const height = meta.pageHeight || meta.autoOrient?.height || meta.height;
+    const pages = Math.max(1, Number(meta.pages) || 1);
+    if (!width || !height || width * height * pages > IMAGE_MAX_PIXELS) {
+      return processImage(filePath, options);
+    }
+    if (options.clientOptimized) {
+      if (format.mime !== 'image/webp' || pages !== 1 ||
+          Math.max(width, height) > CLIENT_OPTIMIZED_MAX_EDGE) {
+        return processImage(filePath, options);
+      }
+      return { buffer, mime: 'image/webp', ext: 'webp', width, height, size: buffer.length };
+    }
+    if (!options.compressToWebp) {
+      return { buffer, mime: format.mime, ext: format.ext, width, height, size: buffer.length };
+    }
+  } catch {
+    return processImage(filePath, options);
+  }
+  return processImage(filePath, options);
 }
 
 route('get', '/api/user/status', attachUser, async (req, res) => {
@@ -985,7 +1056,7 @@ route('get', '/api/stats', async (req, res) => {
 });
 
 route('post', '/api/upload', requireAuth, receiveImage, async (req, res) => {
-  const published = [];
+  const attemptedObjects = new Set();
   let publishedProvider = 'local';
   let publishedStorage;
   let committed = false;
@@ -995,21 +1066,23 @@ route('post', '/api/upload', requireAuth, receiveImage, async (req, res) => {
     if (!allowedMime.has(req.file.mimetype)) throw httpError(400, '不支持的文件类型');
     const compressToWebp = String(req.body.compressToWebp ?? 'true') !== 'false';
     const webpQuality = Math.min(100, Math.max(10, Number(req.body.webpQuality) || 90));
+    const clientOptimized = parseBool(req.body.clientOptimized, false);
     const watermarkContent = text(req.body, 'watermarkContent', { max: 256 });
     const watermarkText = String(req.body.autoWatermark) === 'true' ? (watermarkContent || 'nodeimage.com clone') : '';
     const autoDelete = String(req.body.autoDelete) === 'true';
     const deleteDays = Math.min(365, Math.max(1, Number(req.body.deleteDays) || 30));
     let processed;
-    try { processed = await processImage(req.file.path, { compressToWebp, webpQuality, watermarkText }); }
+    try { processed = await prepareImage(req.file.path, {
+      compressToWebp, webpQuality, watermarkText, clientOptimized
+    }); }
     catch (err) { throw err.code ? err : httpError(400, 'INVALID_IMAGE'); }
-    const thumbBuffer = await sharp(processed.buffer).resize({ width: 400, height: 400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
     if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
     const now = new Date();
     const rel = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}`;
     const id = nanoid(12);
     const filename = `${rel}/${id}.${processed.ext}`;
     const thumbName = `thumbs/${rel}/${id}_thumb.webp`;
-    const { provider, storage } = await getActiveImageStorage();
+    const { runtime, provider, storage } = await getActiveImageStorage();
     publishedProvider = provider;
     publishedStorage = storage;
     const db = await getSqlite();
@@ -1017,20 +1090,57 @@ route('post', '/api/upload', requireAuth, receiveImage, async (req, res) => {
     const { count } = await db.get('SELECT count(*) AS count FROM images WHERE userId = ? AND createdAt BETWEEN ? AND ?',
       req.user.id, start, end);
     if (count >= DAILY_UPLOAD_LIMIT) throw httpError(429, '已达到今日上传上限');
+    const thumbPromise = sharp(processed.buffer, { limitInputPixels: IMAGE_MAX_PIXELS }).rotate()
+      .resize({ width: 400, height: 400, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 80 }).toBuffer();
     const record = { id, userId: req.user.id, filename, thumbName, mime: processed.mime, size: processed.size,
       width: processed.width, height: processed.height, createdAt: Date.now(), autoDelete,
       deleteAfterDays: autoDelete ? deleteDays : null, storage: provider };
-    for (const [relPath, buffer, contentType] of [
-      [filename, processed.buffer, processed.mime],
-      [thumbName, thumbBuffer, 'image/webp']
-    ]) {
-      if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
-      await storage.put(relPath, buffer, { contentType });
-      published.push(relPath);
-    }
+    const writes = await Promise.allSettled([
+      (async () => {
+        if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
+        attemptedObjects.add(filename);
+        try {
+          await storage.put(filename, processed.buffer, {
+            contentType: processed.mime,
+            signal: req.uploadAbortController?.signal
+          });
+        }
+        catch (err) {
+          if (err.code === 'EEXIST' || err.status === 409) attemptedObjects.delete(filename);
+          throw err;
+        }
+        return filename;
+      })(),
+      (async () => {
+        const thumbBuffer = await thumbPromise;
+        if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
+        attemptedObjects.add(thumbName);
+        try {
+          await storage.put(thumbName, thumbBuffer, {
+            contentType: 'image/webp',
+            signal: req.uploadAbortController?.signal
+          });
+        }
+        catch (err) {
+          if (err.code === 'EEXIST' || err.status === 409) attemptedObjects.delete(thumbName);
+          throw err;
+        }
+        return thumbName;
+      })()
+    ]);
+    const failedWrite = writes.find(write => write.status === 'rejected');
+    if (failedWrite) throw failedWrite.reason;
     if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
     await writeAs(req, async (db, user) => {
       if (req.uploadAborted) throw httpError(400, 'UPLOAD_ABORTED');
+      if (provider === 'webdav') {
+        const currentRuntime = resolveStorageSettings(await getStorageSettings());
+        if (currentRuntime.webdav.url !== runtime.webdav.url ||
+            currentRuntime.webdav.rootPath !== runtime.webdav.rootPath) {
+          throw httpError(409, 'STORAGE_TARGET_CHANGED');
+        }
+      }
       const today = getTodayRange();
       const latest = await db.get('SELECT count(*) AS count FROM images WHERE userId = ? AND createdAt BETWEEN ? AND ?',
         user.id, today.start, today.end);
@@ -1044,9 +1154,9 @@ route('post', '/api/upload', requireAuth, receiveImage, async (req, res) => {
       markdown: `![image](${fileUrl})`, html: `<img src="${fileUrl}" alt="image" />`, bbcode: `[img]${fileUrl}[/img]` };
   } finally {
     try {
-      if (!committed && published.length) {
+      if (!committed && attemptedObjects.size) {
         const cleanup = publishedStorage || storageFor('local', {});
-        for (const filename of published) {
+        for (const filename of attemptedObjects) {
           try { await cleanup.delete(filename); }
           catch (err) { await queueStorageOrphan(publishedProvider, filename, err).catch(() => {}); }
         }
@@ -1107,6 +1217,10 @@ route('get', '/api/backup/status', requireAuth, requireAdmin, async (req, res) =
   });
 });
 
+app.get('/api', (req, res, next) => {
+  if (!req.headers.accept?.includes('text/html')) return next();
+  res.redirect(302, '/?view=api');
+});
 app.use('/api', (req, res) => res.status(404).json({ message: 'NOT_FOUND' }));
 app.use((req, res) => {
   res.sendFile(path.join(webRoot, 'index.html'));

@@ -11,6 +11,7 @@ type ConfirmOptions = {
 
 export const useUiStore = defineStore('ui', () => {
   const loginOpen = ref(false)
+  const loginRedirect = ref<string | null>(null)
   const credentialsOpen = ref(false)
   const confirmState = ref({
     open: false,
@@ -22,7 +23,8 @@ export const useUiStore = defineStore('ui', () => {
   })
   let confirmResolver: ((value: boolean) => void) | null = null
 
-  function openLogin() {
+  function openLogin(redirect: string | null = null) {
+    loginRedirect.value = redirect
     loginOpen.value = true
   }
 
@@ -47,5 +49,13 @@ export const useUiStore = defineStore('ui', () => {
     resolve?.(value)
   }
 
-  return { loginOpen, credentialsOpen, confirmState, openLogin, confirm, resolveConfirm }
+  return {
+    loginOpen,
+    loginRedirect,
+    credentialsOpen,
+    confirmState,
+    openLogin,
+    confirm,
+    resolveConfirm,
+  }
 })

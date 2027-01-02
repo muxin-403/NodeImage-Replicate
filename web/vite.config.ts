@@ -13,7 +13,14 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:7878',
+      '/api': {
+        target: 'http://localhost:7878',
+        bypass(req) {
+          if (req.method === 'GET' && req.url === '/api' && req.headers.accept?.includes('text/html')) {
+            return '/index.html'
+          }
+        },
+      },
       '/uploads': 'http://localhost:7878',
     },
   },
